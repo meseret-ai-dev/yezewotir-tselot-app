@@ -14,7 +14,7 @@ export async function createDemoApi(mode) {
   const members = [ME, { user_id: 'a', display_name: 'አባል ሀ', role: 'editor' }, { user_id: 'b', display_name: 'አባል ለ', role: 'member' }];
 
   const about = sql.match(new RegExp(`into groups .*? values \\(${S}, ${S}, (${S})\\)`))[1];
-  let group = { name: 'የፀሎት ቤታችን', about: unquote(about), meeting_info: null, timezone: 'Europe/Amsterdam', day_switch_time: '22:30:00', is_public: false };
+  let group = { name: 'የፀሎት ቤታችን', about: unquote(about), meeting_info: null, timezone: 'Europe/Amsterdam', day_switch_time: '00:00:00', is_public: false };
   const books = [], texts = [], polls = [], options = [];
   for (const line of sql.split('\n')) {
     let m;
@@ -29,6 +29,10 @@ export async function createDemoApi(mode) {
       options.push({ poll_id: polls.at(-1).id, option_key: unquote(m[1]), label: unquote(m[2]), max_takers: m[3] === 'null' ? null : +m[3] });
     }
   }
+  // As tselot-bet/supabase/05_psalms.sql does: one entry for every psalm instead of five groups.
+  const psalms = books.find((b) => b.name === 'መዝሙረ ዳዊት');
+  texts.splice(0, texts.length, ...texts.filter((t) => t.book_id !== psalms.id),
+    ...Array.from({ length: 150 }, (_, i) => ({ id: `ps-${i + 1}`, book_id: psalms.id, title: `መዝሙረ ዳዊት ${i + 1}`, weekday: null, sort_order: i + 1, lines: [] })));
   let songs = songList.map((s, i) => ({ ...s, id: 's' + i }));
   let teachings = [{ id: 't1', title: 'ስለ ጾመ ነቢያት', kind: 'ትምህርት', presenter: 'አባል ሀ', presented_on: '2026-12-20', notes: 'የናሙና ማስታወሻ', source_url: 'https://example.com' }];
   let claims = [['p1', 'listen', 'a'], ['p2', '1', 'a'], ['p2', '2', 'b'], ['p4', '1', 'b']].map(([poll_id, option_key, user_id]) => ({ poll_id, option_key, user_id }));
@@ -43,11 +47,19 @@ export async function createDemoApi(mode) {
     watchers.forEach((w) => w());
   };
 
+  const approved = (x) => x.status !== 'pending';
+  // Two additions by another member, waiting for review.
+  songs.push({ id: 'ps1', title_am: 'የሙከራ መዝሙር', title_latin: '', singer: 'ዘማሪ', lyrics: 'የመጀመሪያ መስመር\nሁለተኛ መስመር', link: null, created_by: 'b', status: 'pending' });
+  texts.push({ id: 'pt1', book_id: books[0].id, title: 'የሙከራ ፀሎት', weekday: null, sort_order: 99, lines: [{ am: 'የፀሎት መስመር', ph: '' }], created_by: 'b', status: 'pending' });
+  texts.push({ id: 'pt3', book_id: null, title: 'አዲስ የፀሎት ካርድ', weekday: null, sort_order: 0, lines: [{ am: 'የአዲሱ ካርድ ጽሑፍ', ph: '' }], created_by: 'b', status: 'pending' });
+  const emptyText = texts.find((t) => !t.lines.length), emptySong = songs.find((s) => !s.lyrics);
+  texts.push({ ...emptyText, id: 'pt2', lines: [{ am: 'ለባዶው ፀሎት የቀረበ', ph: '' }], created_by: 'b', status: 'pending' });
+  songs.push({ ...emptySong, id: 'ps2', lyrics: 'ለባዶው መዝሙር የቀረበ', created_by: 'b', status: 'pending' });
   const copy = async (x) => structuredClone(x);
   const upsert = (list, row) => {
     const old = list.find((x) => x.id === row.id);
     if (old) return copy(Object.assign(old, row));
-    const made = { ...row, id: 'n' + nextId++ };
+    const made = { created_by: 'me', ...row, id: 'n' + nextId++ };
     list.push(made);
     return copy(made);
   };
@@ -62,15 +74,20 @@ export async function createDemoApi(mode) {
     saveGroup: (row) => copy(group = { ...group, ...row }),
     saveMyName: (display_name) => copy(Object.assign(ME, { display_name })),
     books: () => copy(books),
-    texts: () => copy(texts.map(({ lines, ...t }) => t)),
+    saveBook: (row) => upsert(books, row),
+    deleteBook: async (id) => { books.splice(books.findIndex((b) => b.id === id), 1); },
+    texts: () => copy(texts.filter(approved).map(({ lines, ...t }) => t)),
     lines: (id) => copy(texts.find((t) => t.id === id).lines),
     saveText: (row) => upsert(texts, row),
-    songs: () => copy(songs),
+    deleteText: async (id) => { texts.splice(texts.findIndex((t) => t.id === id), 1); },
+    pending: () => copy(Object.fromEntries(Object.entries({ texts, songs, teachings })
+      .map(([k, list]) => [k, list.filter((x) => !approved(x) && (role !== 'member' || x.created_by === 'me'))]))),
+    songs: () => copy(songs.filter(approved)),
     favorites: async () => [...favs],
     setFavorite: async (id, on) => { on ? favs.add(id) : favs.delete(id); },
     saveSong: (row) => upsert(songs, row),
     deleteSong: async (id) => { songs = songs.filter((s) => s.id !== id); },
-    teachings: () => copy(teachings),
+    teachings: () => copy(teachings.filter(approved)),
     saveTeaching: (row) => upsert(teachings, row),
     deleteTeaching: async (id) => { teachings = teachings.filter((t) => t.id !== id); },
     polls: () => copy(polls),

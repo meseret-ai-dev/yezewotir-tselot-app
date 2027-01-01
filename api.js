@@ -56,12 +56,15 @@ export function createApi() {
       .eq('group_id', gid).eq('user_id', uid).select().single()),
 
     books: () => run(db.from('prayer_books').select('*').eq('group_id', gid).order('sort_order')),
+    saveBook: (row) => save('prayer_books', row),
+    deleteBook: (id) => remove('prayer_books', id),
     // The list comes without the prayers themselves; one prayer's lines load when it is opened.
-    texts: () => run(db.from('prayer_texts').select('id, book_id, title, weekday, sort_order').eq('group_id', gid).order('sort_order')),
+    texts: () => run(db.from('prayer_texts').select('id, book_id, title, weekday, sort_order').eq('group_id', gid).eq('status', 'approved').order('sort_order')),
     lines: async (id) => (await run(db.from('prayer_texts').select('lines').eq('id', id).single())).lines,
     saveText: (row) => save('prayer_texts', row),
+    deleteText: (id) => remove('prayer_texts', id),
 
-    songs: () => run(db.from('songs').select('*').eq('group_id', gid)),
+    songs: () => run(db.from('songs').select('*').eq('group_id', gid).eq('status', 'approved')),
     favorites: async () => (await run(db.from('song_favorites').select('song_id').eq('user_id', uid))).map((r) => r.song_id),
     setFavorite: (song_id, on) => run(on
       ? db.from('song_favorites').upsert({ user_id: uid, song_id }, { ignoreDuplicates: true })
@@ -69,10 +72,17 @@ export function createApi() {
     saveSong: (row) => save('songs', row),
     deleteSong: (id) => remove('songs', id),
 
-    teachings: () => run(db.from('teachings').select('*').eq('group_id', gid)
+    teachings: () => run(db.from('teachings').select('*').eq('group_id', gid).eq('status', 'approved')
       .order('presented_on', { ascending: false, nullsFirst: false })),
     saveTeaching: (row) => save('teachings', row),
     deleteTeaching: (id) => remove('teachings', id),
+
+    // What members added and nobody has approved yet: everyone's for editors, only their own for members.
+    async pending() {
+      const [texts, songs, teachings] = await Promise.all(['prayer_texts', 'songs', 'teachings'].map((t) =>
+        run(db.from(t).select('*').eq('group_id', gid).eq('status', 'pending'))));
+      return { texts, songs, teachings };
+    },
 
     polls: () => run(db.from('polls').select('*').eq('group_id', gid).eq('active', true).order('sort_order')),
     pollOptions: () => run(db.from('poll_options').select('*').eq('group_id', gid).order('sort_order')),

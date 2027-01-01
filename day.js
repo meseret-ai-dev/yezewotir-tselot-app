@@ -19,10 +19,20 @@ function groupClock(group, now) {
 
 export const today = (group, now = new Date()) => groupClock(group, now).date;
 
-// The day the sign-up is for: tomorrow once day_switch_time (22:30) has passed.
+// In the church the day begins at 18:00, so the prayer of Friday evening is already Saturday's.
+// prayerWeekday: whose prayer is said on the evening of this date.
+export const prayerWeekday = (iso) => weekday(addDays(iso, 1));
+// churchWeekday: which day it is now, e.g. to mark today's prayer in a book.
+export function churchWeekday(group, now = new Date()) {
+  const { date, time } = groupClock(group, now);
+  return time >= '18:00' ? prayerWeekday(date) : weekday(date);
+}
+
+// The evening the sign-up is for. It moves on at day_switch_time: 00:00 means with the date itself,
+// a time before midnight (such as 22:30) means that much earlier.
 export function serviceDay(group, now = new Date()) {
   const { date, time } = groupClock(group, now);
-  const next = time >= group.day_switch_time.slice(0, 5);
+  const at = group.day_switch_time.slice(0, 5), next = at !== '00:00' && time >= at;
   return { date: next ? addDays(date, 1) : date, next };
 }
 
